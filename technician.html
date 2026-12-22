@@ -120,6 +120,9 @@
   .task-btn:hover { border-color: var(--red); color: var(--red); }
   .task-btn:disabled { opacity: 0.6; cursor: not-allowed; }
   .task-done { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--green); font-weight: 600; text-decoration: none; }
+  .acc-cta { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--green-border); background: var(--green-light); border-radius: 10px; }
+  .acc-cta p { font-size: 13px; color: var(--gray-800); margin-bottom: 10px; }
+  .acc-cta a { text-decoration: none; width: 100%; }
   .all-done { text-align: center; padding: 20px; color: var(--green); font-size: 13px; font-weight: 500; }
   /* Hidden-but-activatable input for the shared nameplate picker (label-for pattern).
      display:none would break label triggering on some mobile browsers. */
@@ -242,6 +245,7 @@
       </div>
       <div class="section-body">
         <div id="nameplates-list"></div>
+        <div id="acceptance-cta"></div>
         <!-- Single shared file input for all nameplate components. Each "Upload" button in
              the list is a <label for="np-input">, so the tap opens the picker natively —
              programmatic input.click() is unreliable on many Android browsers. -->
@@ -395,6 +399,7 @@ const I18N = {
     noDamagedYet: 'No damaged components reported yet.',
     footerText: 'BesCutter Internal Tools — For staff use only',
     photoRequired: 'Photo required', allNameplatesDone: '✓ All nameplates uploaded',
+    accReady: 'Required nameplates uploaded. You can now prepare the Customer Acceptance for the customer to sign.', accBtn: '📄 Generate Customer Acceptance',
     optional: 'Optional', pending: 'pending', done: 'Done', noOthersYet: 'No extra components added yet.',
     noFilesYet: 'No files uploaded yet.', noHistoryYet: "No updates logged yet.",
     beFirst: "Be the first to log today's progress.",
@@ -442,6 +447,7 @@ const I18N = {
     noDamagedYet: '尚未报告损坏部件。',
     footerText: 'BesCutter 内部工具 — 仅供员工使用',
     photoRequired: '需要照片', allNameplatesDone: '✓ 所有铭牌均已上传',
+    accReady: '必需的铭牌已全部上传。现在可以准备客户验收报告供客户签字。', accBtn: '📄 生成客户验收报告',
     optional: '可选', pending: '待处理', done: '已完成', noOthersYet: '尚未添加额外部件。',
     noFilesYet: '尚未上传文件。', noHistoryYet: '尚未记录任何更新。',
     beFirst: '成为第一个记录今天进度的人。',
@@ -610,6 +616,7 @@ function renderNameplates(job) {
   const pendingOptional = optionalComponents.filter(c => !nameplates[c]);
   const totalPending = pendingRequired.length + pendingOptional.length;
   document.getElementById('np-count').textContent = totalPending + ' ' + t('pending');
+  renderAcceptanceCta(job, pendingRequired.length === 0);
 
   if (totalPending === 0) {
     container.innerHTML = '<div class="all-done">' + t('allNameplatesDone') + '</div>';
@@ -630,6 +637,16 @@ function renderNameplates(job) {
   container.innerHTML =
     pendingRequired.map(c => taskRow(c, false)).join('') +
     pendingOptional.map(c => taskRow(c, true)).join('');
+}
+
+// ── Customer Acceptance: flat-bed machines only, once the required nameplates are in ──
+// Every tube model has "tube" in its name; everything else is flat bed.
+function renderAcceptanceCta(job, ready) {
+  const show = ready && !/tube/i.test(job.model || '');
+  document.getElementById('acceptance-cta').innerHTML = show
+    ? '<div class="acc-cta"><p>' + t('accReady') + '</p>' +
+      '<a class="btn btn-primary" href="acceptance.html?job=' + encodeURIComponent(job.id) + '">' + t('accBtn') + '</a></div>'
+    : '';
 }
 
 function renderLicense(job) {
