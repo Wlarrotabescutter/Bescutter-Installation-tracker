@@ -75,8 +75,8 @@
   .photo-line .st{flex:1}
   .photo-line button{background:none;border:0;color:var(--red);font-weight:700;font-size:12px;cursor:pointer;padding:6px}
   .comp-row.st-ok .st{color:#1E7E34}
-  .comp-row.st-doubt,.comp-row.st-fail{background:#FFFBEB;border-color:#F0D080}
-  .comp-row.st-doubt .st,.comp-row.st-fail .st{color:#8a4b08;font-weight:600}
+  .comp-row.st-doubt,.comp-row.st-fail,.comp-row.st-other{background:#FFFBEB;border-color:#F0D080}
+  .comp-row.st-doubt .st,.comp-row.st-fail .st,.comp-row.st-other .st{color:#8a4b08;font-weight:600}
   .zoom{display:none;position:fixed;inset:0;background:rgba(0,0,0,.88);z-index:50;align-items:center;justify-content:center;padding:16px;cursor:zoom-out}
   .zoom.open{display:flex}
   .zoom img{max-width:100%;max-height:92vh;border-radius:8px}
@@ -336,7 +336,7 @@ var T = {
     rSigLine:"Signature", rSigAuto:"Signed digitally by service engineer", rDateLine:"Date:",
     rFooter:"BesCutter Equipment Acceptance Report", rPage:"Page", rOf:"of", rPageEnd:"", fan:"Fan", rCont:"(continued)",
     pass:"Pass", fail:"Fail", dateHint:"Today by default. Tap to change it.",
-    phReading:"Reading the photo…", phOk:"Filled in from the photo. Check it.", phDoubt:"Not fully clear. Compare with the photo.", phFail:"Could not read the photo. Try again or type it.", phEdited:"Edited by hand.", phRetry:"Read again",
+    phReading:"Reading the photo…", phOk:"Filled in from the photo. Check it.", phDoubt:"Not fully clear. Compare with the photo.", phFail:"Could not read a nameplate in this photo. Try again or type it.", phOther:"This photo shows a different component.", phEdited:"Edited by hand.", phRetry:"Read again",
     askReading:"Some photos are still being read. Download the PDF anyway?", askDoubt:"These components need a check against the photo:", askGo:"Download the PDF anyway?",
     jobNoPhotos:"The nameplate photos are not available to this page yet. Type the models and serial numbers by hand.",
     jobLoading:"Loading installation data…", jobOk:"Loaded from the Installation Tracker:", jobFail:"Could not load the installation data. Check your internet and reload, or fill in the form by hand.", jobMissing:"This installation was not found in the tracker. You can fill in the form by hand.", jobTube:"This form is for flat-bed machines. This installation is a tube machine:", back:"← Installation Tracker",
@@ -395,7 +395,7 @@ var T = {
     rSigLine:"签名", rSigAuto:"服务工程师数字签名", rDateLine:"日期：",
     rFooter:"BesCutter 设备验收报告", rPage:"第", rOf:"页，共", rPageEnd:" 页", fan:"风机", rCont:"（续）",
     pass:"合格", fail:"不合格", dateHint:"默认为今天，点击可更改。",
-    phReading:"正在识别照片…", phOk:"已根据照片填写，请核对。", phDoubt:"照片不够清晰，请对照照片核对。", phFail:"无法识别照片。请重试或手动输入。", phEdited:"已手动修改。", phRetry:"重新识别",
+    phReading:"正在识别照片…", phOk:"已根据照片填写，请核对。", phDoubt:"照片不够清晰，请对照照片核对。", phFail:"无法从照片中识别铭牌。请重试或手动输入。", phOther:"此照片显示的是其他部件。", phEdited:"已手动修改。", phRetry:"重新识别",
     askReading:"部分照片仍在识别中。仍要下载 PDF 吗？", askDoubt:"以下部件需要对照照片核对：", askGo:"仍要下载 PDF 吗？",
     jobNoPhotos:"此页面暂时无法访问铭牌照片。请手动输入型号和序列号。",
     jobLoading:"正在加载安装数据…", jobOk:"已从安装跟踪器加载：", jobFail:"无法加载安装数据。请检查网络并刷新页面，或手动填写表格。", jobMissing:"在跟踪器中未找到此安装项目。您可以手动填写表格。", jobTube:"此表格适用于平板切割机。该安装项目为切管机：", back:"← 安装跟踪器",
@@ -535,11 +535,11 @@ function rebuildTraining() {
   });
 }
 
-function addCompRow(k, name, model, serial, src, st) {
+function addCompRow(k, name, model, serial, src, st, from) {
   var id = compCount++;
   var d  = document.createElement('div');
   d.className = 'comp-row'; d.id = 'comp-' + id; d.dataset.k = k;
-  d.dataset.src = src || k; d.dataset.st = st || '';
+  d.dataset.src = src || k; d.dataset.st = st || ''; d.dataset.from = from || '';
   var nameHtml = k===''
     ? '<input type="text" class="comp-name-input" id="cn'+id+'" placeholder="'+t('phCompName')+'" value="'+esc(name)+'" style="font-weight:600">'
     : '<div class="comp-name"><span class="comp-label">'+esc(compName(k))+'</span><input type="hidden" id="cn'+id+'" value="'+esc(compName(k))+'"></div>';
@@ -552,6 +552,7 @@ function addCompRow(k, name, model, serial, src, st) {
     delHtml;
   document.getElementById('components').appendChild(d);
   renderPhotoLine(d);
+  return d;
 }
 
 function addCustomComponent() { addCompRow('', '', '', ''); saveDeb(); }
@@ -600,7 +601,7 @@ function collect() {
   });
   document.querySelectorAll('[id^="comp-"]').forEach(function(row){
     var id=row.id.replace('comp-','');
-    s.comp.push({k:row.dataset.k, src:row.dataset.src, st:row.dataset.st==='reading'?'':row.dataset.st, n:val('cn'+id), m:val('cm'+id), s:val('cs'+id)});
+    s.comp.push({k:row.dataset.k, src:row.dataset.src, from:row.dataset.from, st:row.dataset.st==='reading'?'':row.dataset.st, n:val('cn'+id), m:val('cm'+id), s:val('cs'+id)});
   });
   T[LANG].training.forEach(function(_,i){ s.train.push(chk('tk'+i)); });
   document.querySelectorAll('.issue').forEach(function(el){
@@ -625,7 +626,7 @@ function loadState(){
   document.getElementById('components').innerHTML=''; compCount=0;
   (s.comp||[]).forEach(function(o,i){
     var k = o.k!==undefined ? o.k : (i<8 ? String(i) : '');   // drafts saved before keys existed
-    addCompRow(k, o.n||'', o.m||'', o.s||'', o.src, o.st);
+    addCompRow(k, o.n||'', o.m||'', o.s||'', o.src, o.st, o.from);
   });
   (s.train||[]).forEach(function(v,i){ var e=document.getElementById('tk'+i); if(e) e.checked=v; });
   (s.issues||[]).forEach(function(o){ addIssue(o.d,o.p,o.t); });
@@ -703,9 +704,10 @@ function mergeJob(){
 // ═══════════════════════════════════════════════════════════
 var PHOTO_OF = {'0':'Machine','1':'Laser Source','2':'Laser Head','3':'Chiller','4':'Transformer','6':'Dust Collector','7':'Air Compressor','fan':'Fan'};
 
+// row.dataset.from: the plate was found in the photo of another component
 function photoUrl(row){
   if(!JOB) return '';
-  var src=row.dataset.src, url='';
+  var src=row.dataset.from || row.dataset.src, url='';
   if(PHOTO_OF[src]) url=(JOB.nameplateUrls||{})[PHOTO_OF[src]];
   else (JOB.otherComponents||[]).forEach(function(o){ if('other:'+o.timestamp+':'+o.label===src) url=o.url; });
   return /^https:\/\/(www\.|dl\.)?dropbox/.test(url||'') ? url : '';
@@ -715,7 +717,7 @@ function openZoom(img){ document.getElementById('zoom-img').src=img.src; documen
 
 function renderPhotoLine(row){
   var st=row.dataset.st, url=photoUrl(row), line=row.querySelector('.photo-line');
-  ['ok','doubt','fail'].forEach(function(c){ row.classList.toggle('st-'+c, !!url && st===c); });
+  ['ok','doubt','fail','other'].forEach(function(c){ row.classList.toggle('st-'+c, !!url && st===c); });
   if(!url){ if(line) line.remove(); return; }
   if(!line){
     line=document.createElement('div'); line.className='photo-line';
@@ -723,11 +725,40 @@ function renderPhotoLine(row){
     line.querySelector('img').src=viewUrl(url);
     row.appendChild(line);
   }
-  line.querySelector('.st').textContent = t({reading:'phReading',ok:'phOk',doubt:'phDoubt',fail:'phFail',edited:'phEdited'}[st]||'phReading');
-  var b=line.querySelector('button'); b.textContent=t('phRetry'); b.style.display = st==='fail'||st==='doubt' ? '' : 'none';
+  line.querySelector('.st').textContent = t({reading:'phReading',ok:'phOk',doubt:'phDoubt',fail:'phFail',other:'phOther',edited:'phEdited'}[st]||'phReading');
+  var b=line.querySelector('button'); b.textContent=t('phRetry'); b.style.display = !row.dataset.from && (st==='fail'||st==='doubt'||st==='other') ? '' : 'none';
 }
 function setRowState(row,st){ row.dataset.st=st; renderPhotoLine(row); }
 function rereadPhoto(btn){ setRowState(btn.closest('.comp-row'),''); readPhotos(); }
+
+var TYPE_OF = {'0':'machine','1':'laser_source','2':'laser_head','3':'chiller','4':'transformer','5':'voltage_regulator','6':'dust_collector','7':'air_compressor','fan':'fan'};
+
+// never overwrites something the engineer typed while the photo was being read
+function fillRow(row, p){
+  var id=row.id.replace('comp-',''), m=document.getElementById('cm'+id), s=document.getElementById('cs'+id), sn=document.getElementById('machineSN'), used=false;
+  if(!m.value && p.model){ m.value=p.model; used=true; }
+  if(!s.value && p.serial){ s.value=p.serial; used=true; }
+  if(row.dataset.k==='0'){
+    if(!sn.value) sn.value=s.value;
+    if(!m.value) m.value=String(JOB.model||'');
+    SN_LINK=s.value;
+  }
+  if(row.dataset.st==='reading' || !row.dataset.st || (used && !p.sure)) setRowState(row, p.sure ? 'ok' : 'doubt');
+}
+
+// A plate that belongs to another component: use its empty row, or add a new one
+function placeExtra(row, p){
+  var rows=[].slice.call(document.querySelectorAll('.comp-row'));
+  var get=function(r,f){ return val(f+r.id.replace('comp-','')); };
+  if(rows.some(function(r){ return get(r,'cm')===p.model && get(r,'cs')===p.serial; })) return;
+  var k=Object.keys(TYPE_OF).find(function(x){ return TYPE_OF[x]===p.type; });
+  var from=row.dataset.from || row.dataset.src;
+  var free=rows.find(function(r){ return r.dataset.k===k && !get(r,'cm') && !get(r,'cs') && !photoUrl(r); });
+  if(free){ free.dataset.from=from; fillRow(free, p); return; }
+  var n=rows.filter(function(r){ return r.dataset.k===k || r.dataset.extra===k; }).length+1;
+  var d=addCompRow('', k ? compName(k)+' '+n : '', p.model, p.serial, 'extra', p.sure?'ok':'doubt', from);
+  d.dataset.extra=k||'';
+}
 
 var ACTIVE=0;
 function readPhotos(){
@@ -741,22 +772,18 @@ function readOne(row){
   ACTIVE++;
   setRowState(row,'reading');
   var id=row.id.replace('comp-','');
-  fetch('/api/nameplate',{method:'POST',headers:{'Content-Type':'application/json'},
+  fetch('/api/nameplate',{method:'POST', signal:AbortSignal.timeout ? AbortSignal.timeout(40000) : undefined,headers:{'Content-Type':'application/json'},
     body:JSON.stringify({url:photoUrl(row), component:val('cn'+id)})})
   .then(function(r){ return r.json(); })
   .then(function(d){
     if(!row.isConnected) return;
-    if(!d.ok || (!d.model && !d.serial)){ if(row.dataset.st==='reading') setRowState(row,'fail'); return; }
-    // never overwrite something the engineer typed while the photo was being read
-    var m=document.getElementById('cm'+id), s=document.getElementById('cs'+id), sn=document.getElementById('machineSN'), used=false;
-    if(!m.value && d.model){ m.value=d.model; used=true; }
-    if(!s.value && d.serial){ s.value=d.serial; used=true; }
-    if(row.dataset.k==='0'){
-      if(!sn.value) sn.value=s.value;
-      if(!m.value) m.value=String(JOB.model||'');
-      SN_LINK=s.value;
-    }
-    if(row.dataset.st==='reading' || (used && !d.sure)) setRowState(row, d.sure ? 'ok' : 'doubt');
+    if(!d.ok || !d.plates.length){ if(row.dataset.st==='reading') setRowState(row,'fail'); return; }
+    var want=TYPE_OF[row.dataset.k], mine=null, rest=[];
+    d.plates.forEach(function(p){
+      if(!mine && (!want || p.type===want || (p.type==='other' && d.plates.length===1))) mine=p; else rest.push(p);
+    });
+    if(mine) fillRow(row, mine); else if(row.dataset.st==='reading') setRowState(row,'other');
+    rest.forEach(function(p){ placeExtra(row, p); });
   })
   .catch(function(e){ console.error(e); if(row.isConnected && row.dataset.st==='reading') setRowState(row,'fail'); })
   .then(function(){ ACTIVE--; saveState(); readPhotos(); });
@@ -922,7 +949,7 @@ function generateAndDownload() {
   }
   var rows=[].slice.call(document.querySelectorAll('.comp-row')).filter(photoUrl);
   if(rows.some(function(r){ return !r.dataset.st || r.dataset.st==='reading'; }) && !confirm(t('askReading'))) return;
-  var check=rows.filter(function(r){ return r.dataset.st==='doubt'||r.dataset.st==='fail'; })
+  var check=rows.filter(function(r){ return /^(doubt|fail|other)$/.test(r.dataset.st); })
     .map(function(r){ return '• '+val('cn'+r.id.replace('comp-','')); });
   if(check.length && !confirm(t('askDoubt')+'\n'+check.join('\n')+'\n\n'+t('askGo'))) return;
   downloadPDF();
