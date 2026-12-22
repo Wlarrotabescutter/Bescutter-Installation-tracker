@@ -601,7 +601,7 @@ function collect() {
   });
   document.querySelectorAll('[id^="comp-"]').forEach(function(row){
     var id=row.id.replace('comp-','');
-    s.comp.push({k:row.dataset.k, src:row.dataset.src, from:row.dataset.from, st:row.dataset.st==='reading'?'':row.dataset.st, n:val('cn'+id), m:val('cm'+id), s:val('cs'+id)});
+    s.comp.push({k:row.dataset.k, src:row.dataset.src, from:row.dataset.from, st:/^(reading|wait|fail)$/.test(row.dataset.st)?'':row.dataset.st, n:val('cn'+id), m:val('cm'+id), s:val('cs'+id)});
   });
   T[LANG].training.forEach(function(_,i){ s.train.push(chk('tk'+i)); });
   document.querySelectorAll('.issue').forEach(function(el){
@@ -729,7 +729,7 @@ function renderPhotoLine(row){
   var b=line.querySelector('button'); b.textContent=t('phRetry'); b.style.display = !row.dataset.from && (st==='fail'||st==='doubt'||st==='other') ? '' : 'none';
 }
 function setRowState(row,st){ row.dataset.st=st; renderPhotoLine(row); }
-function rereadPhoto(btn){ setRowState(btn.closest('.comp-row'),''); readPhotos(); }
+function rereadPhoto(btn){ var r=btn.closest('.comp-row'); r._tries=0; setRowState(r,''); readPhotos(); }
 
 var TYPE_OF = {'0':'machine','1':'laser_source','2':'laser_head','3':'chiller','4':'transformer','5':'voltage_regulator','6':'dust_collector','7':'air_compressor','fan':'fan'};
 
@@ -739,8 +739,10 @@ function fillRow(row, p){
   if(!m.value && p.model){ m.value=p.model; used=true; }
   if(!s.value && p.serial){ s.value=p.serial; used=true; }
   if(row.dataset.k==='0'){
+    var mm=document.getElementById('machineModel');
     if(!sn.value) sn.value=s.value;
     if(!m.value) m.value=String(JOB.model||'');
+    if(!mm.value || mm.value===String(JOB.model||'')) mm.value=m.value;   // the plate decides the model
     SN_LINK=s.value;
   }
   if(row.dataset.st==='reading' || !row.dataset.st || (used && !p.sure)) setRowState(row, p.sure ? 'ok' : 'doubt');
@@ -753,18 +755,30 @@ function placeExtra(row, p){
   if(rows.some(function(r){ return get(r,'cm')===p.model && get(r,'cs')===p.serial; })) return;
   var k=Object.keys(TYPE_OF).find(function(x){ return TYPE_OF[x]===p.type; });
   var from=row.dataset.from || row.dataset.src;
-  var free=rows.find(function(r){ return r.dataset.k===k && !get(r,'cm') && !get(r,'cs') && !photoUrl(r); });
-  if(free){ free.dataset.from=from; fillRow(free, p); return; }
+  var free=rows.find(function(r){ return r.dataset.k===k && !get(r,'cm') && !get(r,'cs') && (!photoUrl(r) || r.dataset.st==='fail' || r.dataset.st==='other'); });
+  if(free){
+    free.dataset.from=from; free.dataset.st='';
+    var old=free.querySelector('.photo-line'); if(old) old.remove();   // show the photo that has the plate
+    fillRow(free, p); return;
+  }
   var n=rows.filter(function(r){ return r.dataset.k===k || r.dataset.extra===k; }).length+1;
   var d=addCompRow('', k ? compName(k)+' '+n : '', p.model, p.serial, 'extra', p.sure?'ok':'doubt', from);
   d.dataset.extra=k||'';
 }
 
+// Placed once every photo has been read, so a plate uploaded in the wrong slot can go to its own row
+var EXTRAS=[];
+function placeExtras(){
+  if([].some.call(document.querySelectorAll('.comp-row'), function(r){ return r.dataset.st==='wait'; })) return;
+  EXTRAS.splice(0).forEach(function(x){ placeExtra(x[0], x[1]); });
+  saveState();
+}
+
 var ACTIVE=0;
 function readPhotos(){
-  while(ACTIVE<3){
+  while(ACTIVE<2){
     var row=[].find.call(document.querySelectorAll('.comp-row'), function(r){ return !r.dataset.st && photoUrl(r); });
-    if(!row) return;
+    if(!row){ if(!ACTIVE) placeExtras(); return; }
     readOne(row);
   }
 }
@@ -772,18 +786,22 @@ function readOne(row){
   ACTIVE++;
   setRowState(row,'reading');
   var id=row.id.replace('comp-','');
-  fetch('/api/nameplate',{method:'POST', signal:AbortSignal.timeout ? AbortSignal.timeout(40000) : undefined,headers:{'Content-Type':'application/json'},
+  fetch('/api/nameplate',{method:'POST', signal:AbortSignal.timeout ? AbortSignal.timeout(35000) : undefined,headers:{'Content-Type':'application/json'},
     body:JSON.stringify({url:photoUrl(row), component:val('cn'+id)})})
   .then(function(r){ return r.json(); })
   .then(function(d){
     if(!row.isConnected) return;
+    if(!d.ok && (row._tries=(row._tries||0)+1)<3){   // Gemini busy: go to the back of the queue
+      if(row.dataset.st==='reading'){ row.dataset.st='wait'; setTimeout(function(){ if(row.dataset.st==='wait') row.dataset.st=''; readPhotos(); }, 4000*row._tries); }
+      return;
+    }
     if(!d.ok || !d.plates.length){ if(row.dataset.st==='reading') setRowState(row,'fail'); return; }
     var want=TYPE_OF[row.dataset.k], mine=null, rest=[];
     d.plates.forEach(function(p){
       if(!mine && (!want || p.type===want || (p.type==='other' && d.plates.length===1))) mine=p; else rest.push(p);
     });
     if(mine) fillRow(row, mine); else if(row.dataset.st==='reading') setRowState(row,'other');
-    rest.forEach(function(p){ placeExtra(row, p); });
+    rest.forEach(function(p){ EXTRAS.push([row, p]); });
   })
   .catch(function(e){ console.error(e); if(row.isConnected && row.dataset.st==='reading') setRowState(row,'fail'); })
   .then(function(){ ACTIVE--; saveState(); readPhotos(); });
@@ -948,7 +966,7 @@ function generateAndDownload() {
     document.getElementById('serviceEngineer').focus(); return;
   }
   var rows=[].slice.call(document.querySelectorAll('.comp-row')).filter(photoUrl);
-  if(rows.some(function(r){ return !r.dataset.st || r.dataset.st==='reading'; }) && !confirm(t('askReading'))) return;
+  if(rows.some(function(r){ return !r.dataset.st || r.dataset.st==='reading' || r.dataset.st==='wait' || EXTRAS.length; }) && !confirm(t('askReading'))) return;
   var check=rows.filter(function(r){ return /^(doubt|fail|other)$/.test(r.dataset.st); })
     .map(function(r){ return '• '+val('cn'+r.id.replace('comp-','')); });
   if(check.length && !confirm(t('askDoubt')+'\n'+check.join('\n')+'\n\n'+t('askGo'))) return;
