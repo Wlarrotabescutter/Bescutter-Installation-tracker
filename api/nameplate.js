@@ -12,12 +12,13 @@ async function readJson(req) {
   catch { return {}; }
 }
 
-// Tried in order; if one is slow, retired or over quota, the next one is used.
-// The time limits add up to less than the 30 s allowed in vercel.json.
-const MODELS = [
-  { id: 'gemini-3.5-flash-lite', ms: 9000 },
-  { id: 'gemini-3.8-flash',      ms: 12000, thinkingConfig: { thinkingLevel: 'low' } },
-  { id: 'gemini-2.5-flash',      ms: 5000,  thinkingConfig: { thinkingBudget: 0 } }
+// Gemini sometimes hangs or rejects a call, so a new attempt starts whenever the previous one fails
+// or is still silent after `wait` ms. The first good answer wins. All within the 30 s of vercel.json.
+const ATTEMPTS = [
+  { id: 'gemini-3.5-flash-lite', wait: 5000 },
+  { id: 'gemini-3.5-flash-lite', wait: 5000 },
+  { id: 'gemini-2.5-flash',      wait: 5000, thinkingConfig: { thinkingBudget: 0 } },
+  { id: 'gemini-3.8-flash',      wait: 9000, thinkingConfig: { thinkingLevel: 'low' } }
 ];
 const TYPES = ['machine', 'laser_source', 'laser_head', 'chiller', 'transformer', 'voltage_regulator', 'dust_collector', 'air_compressor', 'fan', 'other'];
 const MAX_BYTES = 12 * 1024 * 1024;
@@ -40,7 +41,7 @@ function imageType(b) {
   return null;
 }
 
-const clean = v => (typeof v === 'string' ? v : '').replace(/\s+/g, ' ').trim().slice(0, 80);
+const clean = v => (typeof v === 'string' ? v : '').replace(/\s+/g, ' ').trim().replace(/[\u2010-\u2015\u2212]/g, '-').replace(/-{2,}/g, '-').slice(0, 80);
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') { res.status(405).json({ ok: false, error: 'Method not allowed' }); return; }
@@ -81,29 +82,53 @@ Rules:
 - If the photo shows no nameplate, return an empty list.
 Return ONLY this JSON: {"plates":[{"type":"","model":"","serial":"","sure":false}]}`;
 
-  for (const { id: model, ms, thinkingConfig } of MODELS) {
-    const started = Date.now();
-    try {
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-        method: 'POST',
-        signal: AbortSignal.timeout(ms),
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GEMINI },
-        body: JSON.stringify({
-          contents: [{ parts: [{ inlineData: { mimeType: mime, data: img.toString('base64') } }, { text: prompt }] }],
-          generationConfig: { maxOutputTokens: 4096, responseMimeType: 'application/json', ...(thinkingConfig && { thinkingConfig }) }
-        })
-      });
-      const data = await r.json();
-      if (!r.ok) { console.warn('[nameplate]', model, r.status, data?.error?.message); continue; }
-      const raw = (data?.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
-      const out = JSON.parse(raw);
-      const plates = (Array.isArray(out.plates) ? out.plates : []).slice(0, 8).map(x => {
-        const m = clean(x.model), n = clean(x.serial);
-        return { type: TYPES.includes(x.type) ? x.type : 'other', model: m, serial: n, sure: x.sure === true && !!m && !!n };
-      }).filter(x => x.model || x.serial);
-      res.status(200).json({ ok: true, plates, by: model, ms: Date.now() - started });
-      return;
-    } catch (e) { console.warn('[nameplate]', model, String(e)); }
+  const started = Date.now();
+  const image = img.toString('base64');
+  const why = [];
+  const stop = new AbortController();
+
+  async function ask({ id, thinkingConfig }) {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${id}:generateContent`, {
+      method: 'POST',
+      signal: stop.signal,
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GEMINI },
+      body: JSON.stringify({
+        contents: [{ parts: [{ inlineData: { mimeType: mime, data: image } }, { text: prompt }] }],
+        generationConfig: { maxOutputTokens: 4096, responseMimeType: 'application/json', ...(thinkingConfig && { thinkingConfig }) }
+      })
+    });
+    const data = await r.json();
+    if (!r.ok) { const e = new Error(data?.error?.message || ''); e.status = r.status; throw e; }
+    const raw = (data?.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
+    const out = JSON.parse(raw);
+    if (!Array.isArray(out.plates)) throw new Error('unexpected answer');
+    const plates = out.plates.slice(0, 8).map(x => {
+      const m = clean(x.model), n = clean(x.serial);
+      return { type: TYPES.includes(x.type) ? x.type : 'other', model: m, serial: n, sure: x.sure === true && !!m && !!n };
+    }).filter(x => x.model || x.serial);
+    return { ok: true, plates, by: id };
   }
-  res.status(200).json({ ok: false, error: 'could not read the photo' });
+
+  const answer = await new Promise(resolve => {
+    let next = 0, running = 0, timer;
+    const launch = () => {
+      clearTimeout(timer);
+      if (next >= ATTEMPTS.length) { if (!running) resolve(null); return; }
+      const a = ATTEMPTS[next++];
+      running++;
+      ask(a).then(resolve, e => {
+        running--;
+        if (stop.signal.aborted) return;
+        why.push(`${a.id} ${e.status || e.message}`);
+        console.warn('[nameplate]', a.id, e.status || '', e.message);
+        launch();
+      });
+      timer = setTimeout(() => (next < ATTEMPTS.length ? launch() : resolve(null)), a.wait);
+    };
+    launch();
+  });
+  stop.abort();
+  const ms = Date.now() - started;
+  if (answer) res.status(200).json({ ...answer, ms });
+  else res.status(200).json({ ok: false, error: 'could not read the photo', retry: true, why, ms });
 }
